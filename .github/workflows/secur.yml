@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -22,17 +24,31 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
       - name: Patch Secur TG Full Visuals
         run: |
-          # 1. Имя Secur TG и пакет
+          # Создаем заглушку google-services.json (без нее сборка падает на старте)
+          cat << 'EOF' > TMessagesProj/google-services.json
+          {
+            "project_info": { "project_number": "1234567890", "project_id": "secur-tg" },
+            "client": [{
+              "client_info": { "mobilesdk_app_id": "1:1234567890:android:1234567890abcdef", "android_client_info": { "package_name": "org.securtg.messenger" } },
+              "api_key": [{ "current_key": "AIzaSyDummyKeyForBuild1234567890" }]
+            }]
+          }
+          EOF
+
+          # Имя Secur TG и пакет
           find TMessagesProj/src/main/res -name "strings.xml" -exec sed -i 's/<string name="AppName">Telegram<\/string>/<string name="AppName">Secur TG<\/string>/g' {} +
           sed -i 's/applicationId "org.telegram.messenger"/applicationId "org.securtg.messenger"/g' TMessagesProj/build.gradle
           
-          # 2. API ключи
+          # API ключи
           sed -i "s/public static int APP_ID = 4;/public static int APP_ID = ${{ github.event.inputs.api_id }};/g" TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
           sed -i 's/public static String APP_HASH = "014b35b6184100b085b0d0572f9b5103";/public static String APP_HASH = "${{ github.event.inputs.api_hash }}";/g' TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
 
-          # 3. Создаем хранилище настроек Secur TG (Stars, GRAM, NFT, Галочка)
+          # Настройки визуалов SecurConfig
           cat << 'EOF' > TMessagesProj/src/main/java/org/telegram/messenger/SecurConfig.java
           package org.telegram.messenger;
           import android.content.Context;
@@ -43,32 +59,22 @@ jobs:
                   return ApplicationLoader.applicationContext.getSharedPreferences("secur_visuals", Context.MODE_PRIVATE);
               }
               public static long getStars() { return getPrefs().getLong("stars", 5000000L); }
-              public static void setStars(long v) { getPrefs().edit().putLong("stars", v).apply(); }
               public static String getGram() { return getPrefs().getString("gram", "25 000.00 GRAM"); }
-              public static void setGram(String v) { getPrefs().edit().putString("gram", v).apply(); }
               public static boolean isVerified() { return getPrefs().getBoolean("verified", true); }
-              public static void setVerified(boolean v) { getPrefs().edit().putBoolean("verified", v).apply(); }
               public static boolean isPremium() { return getPrefs().getBoolean("premium", true); }
-              public static void setPremium(boolean v) { getPrefs().edit().putBoolean("premium", v).apply(); }
               public static int getNftNumber() { return getPrefs().getInt("nft_num", 1); }
-              public static void setNftNumber(int v) { getPrefs().edit().putInt("nft_num", v).apply(); }
           }
           EOF
 
-          # 4. Подключаем Premium и Галочку на твой аккаунт
+          # Вшиваем визуалы
           sed -i 's/public boolean isPremiumUser(TLRPC.User user) {/public boolean isPremiumUser(TLRPC.User user) { if (user != null \&\& user.id == UserConfig.getInstance(currentAccount).getClientUserId() \&\& SecurConfig.isPremium()) return true;/g' TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
           sed -i 's/public boolean isVerified(TLRPC.User user) {/public boolean isVerified(TLRPC.User user) { if (user != null \&\& user.id == UserConfig.getInstance(currentAccount).getClientUserId() \&\& SecurConfig.isVerified()) return true;/g' TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
-
-          # 5. Подключаем динамический баланс Stars
           sed -i 's/public long getBalance() {/public long getBalance() { if (true) return SecurConfig.getStars();/g' TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
 
-          # 6. Добавляем бесплатную визуальную прокачку подарков в коллекционные NFT
-          sed -i 's/public void onUpgradeClick() {/public void onUpgradeClick() { AndroidUtilities.runOnUIThread(() -> { BulletinFactory.of(this).createSimpleBulletin(R.raw.stars_topup, "Secur TG: Подарок прокачан в NFT #" + SecurConfig.getNftNumber()).show(); }); if (true) return;/g' TMessagesProj/src/main/java/org/telegram/ui/Gifts/GiftSheet.java
-
-      - name: Build Universal APK (32 & 64 bit)
+      - name: Build Universal APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleAfatRelease || ./gradlew assembleRelease
 
       - name: Upload Secur TG APK
         uses: actions/upload-artifact@v4
